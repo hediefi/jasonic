@@ -1,0 +1,999 @@
+//package ir.ac.kntu;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Scanner;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+
+class DataType {
+    String name;
+    Map<String, String> fields;
+    Map<String, Boolean> requiredFields;
+    Map<String, Boolean> uniqueFields;
+    List<Map<String, Object>> instances;
+
+    public DataType(String name) {
+        this.name = name;
+        this.fields = new HashMap<>();
+        this.requiredFields = new HashMap<>();
+        this.uniqueFields = new HashMap<>();
+        this.instances = new ArrayList<>();
+    }
+}
+
+public class Jasonic {
+    static Map<String, DataType> database = new HashMap<>();
+
+    public static void main(String[] args) {
+        Scanner scanner = new Scanner(System.in);
+
+        while (true) {
+            System.out.print("> ");
+            String command = scanner.nextLine().trim();
+
+            if (command.equalsIgnoreCase("quit")) {
+                System.out.println("Exiting...");
+                break;
+            }
+
+            processCommand(command);
+        }
+
+        scanner.close();
+    }
+
+    
+    public static void processDelete(String command) {
+        command = command.trim();
+        if (command.isEmpty()) {
+            System.out.println("Error: Command cannot be empty!");
+            return;
+        }
+    
+        String[] parts = command.split("\\s+", 2);
+        if (parts.length < 1) {
+            System.out.println("Error: Invalid delete format!");
+            return;
+        }
+    
+        String typeName = parts[0].trim().toLowerCase(); 
+        String conditionsPart = parts.length > 1 ? parts[1].trim() : null;
+    
+        if (!database.containsKey(typeName)) {
+            System.out.println("Error: Type '" + typeName + "' does not exist!");
+            return;
+        }
+    
+        deleteData(typeName + (conditionsPart == null ? "" : " " + conditionsPart));
+    }
+    
+    
+    public static void processCommand(String command) {
+        command = command.trim();
+        if (command.isEmpty()) {
+            System.out.println("Error: Command cannot be empty!");
+            return;
+        }
+    
+        String[] parts = command.split("\\s+", 2);
+        if (parts.length < 1) {
+            System.out.println("Error: Invalid command format!");
+            return;
+        }
+    
+        String cmdType = parts[0].toLowerCase(); 
+        String args = parts.length > 1 ? parts[1].trim() : "";
+    
+        if (!cmdType.matches("^(create|insert|search|update|delete)$")) {
+            System.out.println("Error: Unknown command type!");
+            return;
+        }
+    
+        if (cmdType.equals("delete")) {
+            processDelete(args);
+        } else {
+            executeCommand(cmdType, command);
+        }
+    }
+    
+    public static void executeCommand(String cmdType, String command) {
+        switch (cmdType) {
+            case "create":
+                createType(command);
+                break;
+            case "insert":
+                insertData(command);
+                break;
+            case "search":
+                searchData(command);
+                break;
+            case "update":
+                updateData(command);
+                break;
+            default:
+                System.out.println("Error: Unsupported command type!");
+                break;
+        }
+    }
+    
+    
+    public static void createType(String command) {
+        if (!command.toLowerCase().matches("^create\\s+\\w+\\s*\\{.*\\}$")) {
+            System.out.println("Error: Invalid create format. Must start with create and end with braces.");
+            return;
+        }
+    
+        int braceIndex = command.indexOf("{");
+        int lastBraceIndex = command.lastIndexOf("}");
+    
+        if (lastBraceIndex != command.length() - 1) {
+            System.out.println("Error: Missing closing '}' at the end.");
+            return;
+        }
+    
+        String typeName = command.substring(6, braceIndex).trim().toLowerCase();
+        String fieldsPart = command.substring(braceIndex + 1, lastBraceIndex).trim();
+    
+        if (fieldsPart.isEmpty()) {
+            System.out.println("Error: Fields section cannot be empty.");
+            return;
+        }
+    
+        if (database.containsKey(typeName)) {
+            System.out.println("Error: Type '" + typeName + "' already exists.");
+            return;
+        }
+    
+        if (!typeName.matches("[a-zA-Z0-9_]+")) {
+            System.out.println("Error: Type name contains invalid characters.");
+            return;
+        }
+    
+        DataType newType = new DataType(typeName);
+    
+        int depth = 0;
+        List<String> fields = new ArrayList<>();
+        StringBuilder currentField = new StringBuilder();
+    
+        for (int i = 0; i < fieldsPart.length(); i++) {
+            char c = fieldsPart.charAt(i);
+            if (c == '{') depth++;
+            if (c == '}') depth--;
+            currentField.append(c);
+            if (depth == 0 && c == ',') {
+                fields.add(currentField.substring(0, currentField.length() - 1).trim());
+                currentField.setLength(0);
+            }
+        }
+    
+        if (currentField.length() > 0) {
+            fields.add(currentField.toString().trim());
+        }
+    
+        if (depth != 0) {
+            System.out.println("Error: Unbalanced braces in field definitions.");
+            return;
+        }
+    
+        for (String field : fields) {
+            String[] parts = field.split(":\\s*\\{", 2);
+            if (parts.length < 2) {
+                System.out.println("Error: Invalid field definition in '" + field + "'.");
+                return;
+            }
+    
+            String fieldName = parts[0].trim().toLowerCase(); 
+            if (!fieldName.matches("^\"[a-zA-Z0-9_]+\"$")) {
+                System.out.println("Error:Invalid field name '" + fieldName + "' .");
+                return;
+            }
+    
+            fieldName = fieldName.substring(1, fieldName.length() - 1);
+    
+            if (newType.fields.containsKey(fieldName)) {
+                System.out.println("Error: Duplicate field name '" + fieldName + "'.");
+                return;
+            }
+    
+            String fieldDefinition = "{" + parts[1].trim();
+            if (!fieldDefinition.endsWith("}")) {
+                System.out.println("Error: Field attributes for '" + fieldName + "' must end with '}'.");
+                return;
+            }
+    
+            Map<String, Object> fieldAttributes = parseFieldAttributes(fieldDefinition);
+            if (fieldAttributes == null) return;
+    
+            String fieldType = (String) fieldAttributes.get("type");
+    
+            if (fieldType == null || fieldType.isEmpty()) {
+                System.out.println("Error: Data type for field '" + fieldName + "' is missing.");
+                return;
+            }
+    
+            if (!fieldType.matches("^(int|string|dbl|bool|list|time|object)$")) {
+                System.out.println("Error: Invalid data type for field '" + fieldName + "'.");
+                return;
+            }
+    
+            boolean isRequired = (boolean) fieldAttributes.getOrDefault("required", false);
+            boolean isUnique = (boolean) fieldAttributes.getOrDefault("unique", false);
+    
+            newType.fields.put(fieldName, fieldType);
+            newType.requiredFields.put(fieldName, isRequired);
+            newType.uniqueFields.put(fieldName, isUnique);
+        }
+    
+        database.put(typeName, newType);
+        System.out.println("Type '" + typeName + "' created successfully.");
+    }
+    
+
+    private static Map<String, Object> parseFieldAttributes(String fieldDefinition) {
+        Map<String, Object> attributes = new HashMap<>();
+        fieldDefinition = fieldDefinition.substring(1, fieldDefinition.length() - 1).trim();
+        String[] attributePairs = fieldDefinition.split(",");
+    
+        for (String pair : attributePairs) {
+            String[] keyValue = pair.trim().split(":", 2);
+            if (keyValue.length != 2) {
+                System.out.println("Error: Invalid attribute format in '" + pair + "'.");
+                return null;
+            }
+    
+            String rawKey = keyValue[0].trim();
+            String rawValue = keyValue[1].trim();
+    
+            if (!rawKey.matches("^\"[a-zA-Z0-9_]+\"$")) {
+                System.out.println("Error: Attribute key '" + rawKey + "'is invalid.");
+                return null;
+            }
+    
+            String key = rawKey.substring(1, rawKey.length() - 1);
+    
+            if (key.equals("type")) {
+                if (!rawValue.matches("^\"[a-zA-Z0-9_]+\"$")) {
+                    System.out.println("Error: Value for 'type' must be in double quotes.");
+                    return null;
+                }
+                attributes.put(key, rawValue.substring(1, rawValue.length() - 1));
+            } else if (key.equals("required") || key.equals("unique")) {
+                if (!rawValue.equals("true") && !rawValue.equals("false")) {
+                    System.out.println("Error: Boolean value for '" + key + "' must be true or false.");
+                    return null;
+                }
+                attributes.put(key, Boolean.parseBoolean(rawValue));
+            } else {
+                System.out.println("Error: Unknown attribute key '" + key + "'.");
+                return null;
+            }
+        }
+    
+        return attributes;
+    }
+    
+    public static void insertData(String command) {
+        if (!command.toLowerCase().startsWith("insert ")) {
+            System.out.println("Error: Command must start with 'insert'!");
+            return;
+        }
+    
+        command = command.substring(7).trim();
+        int braceIndex = command.indexOf("{");
+        if (braceIndex == -1 || !command.endsWith("}")) {
+            System.out.println("Error: Invalid insert format!");
+            return;
+        }
+    
+        String typeName = command.substring(0, braceIndex).trim().toLowerCase(); 
+        String dataPart = command.substring(braceIndex + 1, command.length() - 1).trim();
+    
+        if (!database.containsKey(typeName)) {
+            System.out.println("Error: Type '" + typeName + "' does not exist!");
+            return;
+        }
+    
+        DataType type = database.get(typeName);
+        Map<String, Object> newData = new HashMap<>();
+    
+        List<String> fields = parseFields(dataPart);
+    
+        for (String field : fields) {
+            int colonIndex = field.indexOf(":");
+            if (colonIndex == -1) {
+                System.out.println("Error: Invalid field format in '" + field + "'!");
+                return;
+            }
+    
+            String fieldName = field.substring(0, colonIndex).trim().replace("\"", "").toLowerCase(); // حساسیت به حروف حذف شد
+            String fieldValue = field.substring(colonIndex + 1).trim();
+    
+            if (!type.fields.containsKey(fieldName)) {
+                System.out.println("Error: Field '" + fieldName + "' does not exist!");
+                return;
+            }
+    
+            String expectedType = type.fields.get(fieldName);
+            Object parsedValue = parseValue(fieldValue, expectedType);
+    
+            if (parsedValue == null) {
+                System.out.println("Error: Invalid value for field '" + fieldName + "'!");
+                return;
+            }
+    
+            newData.put(fieldName, parsedValue);
+        }
+    
+        for (String field : type.fields.keySet()) {
+            if (type.requiredFields.getOrDefault(field, false)) {
+                if (!newData.containsKey(field)) {
+                    System.out.println("Error: Missing required field '" + field + "'!");
+                    return;
+                }
+            }
+        }
+    
+        for (String field : type.fields.keySet()) {
+            if (type.uniqueFields.getOrDefault(field, false)) {
+                Object fieldValue = newData.get(field);
+                for (Map<String, Object> instance : type.instances) {
+                    if (instance.get(field) != null && instance.get(field).equals(fieldValue)) {
+                        System.out.println("Error: Duplicate value found for unique field '" + field + "'. Data is not inserted.");
+                        return;
+                    }
+                }
+            }
+        }
+    
+        type.instances.add(newData);
+        System.out.println("Data inserted successfully!");
+    }
+    
+    private static List<String> parseFields(String data) {
+        List<String> fields = new ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        boolean inQuotes = false;
+        int braceDepth = 0, bracketDepth = 0;
+    
+        for (int i = 0; i < data.length(); i++) {
+            char c = data.charAt(i);
+    
+            if (c == '"') {
+                inQuotes = !inQuotes;
+            } else if (c == '{' && !inQuotes) {
+                braceDepth++;
+            } else if (c == '}' && !inQuotes) {
+                braceDepth--;
+            } else if (c == '[' && !inQuotes) {
+                bracketDepth++;
+            } else if (c == ']' && !inQuotes) {
+                bracketDepth--;
+            }
+    
+            if (c == ',' && !inQuotes && braceDepth == 0 && bracketDepth == 0) {
+                fields.add(field.toString().trim());
+                field.setLength(0);
+            } else {
+                field.append(c);
+            }
+        }
+    
+        if (field.length() > 0) {
+            fields.add(field.toString().trim());
+        }
+    
+        return fields;
+    }
+    private static Object parseValue(String value, String type) {
+        if (type.equals("int")) {
+            try {
+                return Integer.parseInt(value);
+            } catch (Exception e) {
+                System.out.println("Error: Invalid integer format!");
+                return null;
+            }
+        }
+    
+        if (type.equals("dbl")) {
+            try {
+                return Double.parseDouble(value);
+            } catch (Exception e) {
+                System.out.println("Error: Invalid double format!");
+                return null;
+            }
+        }
+    
+        if (type.equals("bool")) {
+            if (value.equalsIgnoreCase("true")) return true;
+            if (value.equalsIgnoreCase("false")) return false;
+            System.out.println("Error: Invalid boolean value!");
+            return null;
+        }
+    
+        if (type.equals("list")) {
+            try {
+                List<Object> parsedList = new ArrayList<>();
+                String cleanedValue = value.trim();
+                if (cleanedValue.startsWith("[") && cleanedValue.endsWith("]")) {
+                    cleanedValue = cleanedValue.substring(1, cleanedValue.length() - 1).trim();
+                } else {
+                    System.out.println("Error: List format is invalid!");
+                    return null;
+                }
+    
+                String[] items = cleanedValue.split(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)");
+                for (String item : items) {
+                    parsedList.add(item.trim().replace("\"", ""));
+                }
+    
+                return parsedList;
+            } catch (Exception e) {
+                System.out.println("Error: Failed to parse list value!");
+                return null;
+            }
+        }
+    
+        if (type.equals("time")) {
+            try {
+                String cleanValue = value.replace("\"", "").trim();
+                return LocalDateTime.parse(cleanValue, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+            } catch (Exception e) {
+                System.out.println("Error: Invalid time format for value '" + value + "'!");
+                return null;
+            }
+        }
+    
+        if (type.equals("string")) {
+            if (!value.startsWith("\"") || !value.endsWith("\"")) {
+                System.out.println("Error: String value must be enclosed in double quotes!");
+                return null;
+            }
+            return value.substring(1, value.length() - 1);
+        }
+    
+        if (type.equals("object")) {
+            if (!value.startsWith("{") || !value.endsWith("}")) {
+                System.out.println("Error: Object format is invalid!");
+                return null;
+            }
+            return value.substring(1, value.length() - 1).trim();
+        }
+    
+        System.out.println("Error: Unknown type '" + type + "'!");
+        return null;
+    }
+    
+    
+    public static void searchData(String command) {
+        command = command.trim();
+        Pattern cmdPattern = Pattern.compile("^(?i)search\\s+(\\w+)\\s*(\\((.+)\\))?$");
+        Matcher cmdMatcher = cmdPattern.matcher(command);
+    
+        if (!cmdMatcher.matches()) {
+            System.out.println("Error: Command doesn't match the expected pattern!");
+            return;
+        }
+    
+        String typeName = cmdMatcher.group(1).trim().toLowerCase();
+        String conditionsPart = cmdMatcher.group(3) != null ? cmdMatcher.group(3).trim() : null;
+    
+        if (!database.containsKey(typeName)) {
+            System.out.println("Error: Type '" + typeName + "' does not exist!");
+            return;
+        }
+    
+        DataType type = database.get(typeName);
+        List<Map<String, Object>> results = new ArrayList<>();
+        boolean hasError = false;
+    
+        if (conditionsPart == null || conditionsPart.isEmpty()) {
+            results.addAll(type.instances);
+        } else {
+            String[] andConditions = conditionsPart.split("\\s*,\\s*");
+    
+            for (Map<String, Object> instance : type.instances) {
+                boolean matchAll = true;
+    
+                for (String condition : andConditions) {
+                    condition = condition.trim();
+    
+                    if (condition.toLowerCase().contains("include")) {
+                        String[] parts = condition.toLowerCase().split("\\s+include\\s+");
+                        if (parts.length != 2) {
+                            if (!hasError) {
+                                System.out.println("Error: Invalid include condition.");
+                                hasError = true;
+                            }
+                            matchAll = false;
+                            break;
+                        }
+    
+                        String field = parts[0].trim();
+                        String value = condition.split("\\s+include\\s+")[1].trim().replace("\"", "");
+    
+                        if (!type.fields.containsKey(field)) {
+                            if (!hasError) {
+                                System.out.println("Error: Field '" + field + "' does not exist.");
+                                hasError = true;
+                            }
+                            matchAll = false;
+                            break;
+                        }
+    
+                        if (!"list".equals(type.fields.get(field))) {
+                            if (!hasError) {
+                                System.out.println("Error: Field '" + field + "' is not of type 'list'.");
+                                hasError = true;
+                            }
+                            matchAll = false;
+                            break;
+                        }
+    
+                        List<Object> list = (List<Object>) instance.get(field);
+                        if (list == null || !list.contains(value)) {
+                            matchAll = false;
+                            break;
+                        }
+                        continue;
+                    }
+    
+                    Matcher m = Pattern.compile("(.+?)\\s*(<=|>=|!=|=|<|>)\\s*(.+)").matcher(condition);
+                    if (!m.matches()) {
+                        if (!hasError) {
+                            System.out.println("Error: Invalid condition '" + condition + "'");
+                            hasError = true;
+                        }
+                        matchAll = false;
+                        break;
+                    }
+    
+                    String left = m.group(1).trim();
+                    String op = m.group(2).trim();
+                    String right = m.group(3).trim();
+    
+                    Object leftValue = evaluateExpression(left, instance, type);
+                    Object rightValue = evaluateExpression(right, instance, type);
+    
+                    if (leftValue == null || rightValue == null) {
+                        if (!hasError) {
+                            System.out.println("Error: Invalid expression in '" + condition + "'");
+                            hasError = true;
+                        }
+                        matchAll = false;
+                        break;
+                    }
+                    if (!validateTypeMatch(leftValue, rightValue)) {
+                        if (!hasError) {
+                            System.out.println("Error: Type mismatch between '" + left + "' and '" + right + "'");
+                            hasError = true;
+                        }
+                        matchAll = false;
+                        break;
+                    }
+    
+                    String fieldType = inferType(leftValue);
+    
+                    boolean ok = switch (fieldType) {
+                        case "int" -> compareInts((int) leftValue, (int) rightValue, op);
+                        case "string" -> compareStrings((String) leftValue, (String) rightValue, op);
+                        case "bool" -> compareBools((boolean) leftValue, (boolean) rightValue, op);
+                        case "time" -> compareTimes((LocalDateTime) leftValue, (LocalDateTime) rightValue, op);
+                        default -> false;
+                    };
+    
+                    if (!ok) {
+                        matchAll = false;
+                        break;
+                    }
+                }
+    
+                if (matchAll) results.add(instance);
+            }
+        }
+    
+        if (results.isEmpty()) {
+            System.out.println("No matching results found.");
+        } else {
+            printResults(results, type);
+        }
+    }
+    
+    private static Object evaluateExpression(String expression, Map<String, Object> instance, DataType type) {
+        try {
+            expression = expression.trim();
+    
+            if (expression.matches("^\\d+$")) {
+                return Integer.parseInt(expression);
+            }
+    
+            if (expression.matches("^\".*\"$")) {
+                return expression.substring(1, expression.length() - 1);
+            }
+    
+            if (expression.equalsIgnoreCase("true") || expression.equalsIgnoreCase("false")) {
+                return Boolean.parseBoolean(expression);
+            }
+    
+            if (type.fields.containsKey(expression.toLowerCase())) {
+                return instance.get(expression.toLowerCase());
+            }
+    
+        } catch (Exception e) {
+            return null;
+        }
+    
+        return null;
+    }
+    
+    private static boolean validateTypeMatch(Object leftValue, Object rightValue) {
+        return leftValue.getClass().equals(rightValue.getClass());
+    }
+    
+    private static String inferType(Object value) {
+        if (value instanceof Integer) return "int";
+        if (value instanceof String) return "string";
+        if (value instanceof Boolean) return "bool";
+        if (value instanceof LocalDateTime) return "time";
+        return "unknown";
+    }
+    
+    private static boolean compareInts(int a, int b, String op) {
+        return switch (op) {
+            case ">" -> a > b;
+            case "<" -> a < b;
+            case "=" -> a == b;
+            case ">=" -> a >= b;
+            case "<=" -> a <= b;
+            case "!=" -> a != b;
+            default -> false;
+        };
+    }
+    
+    private static boolean compareStrings(String a, String b, String op) {
+        return switch (op) {
+            case "=" -> a.equals(b);
+            case "!=" -> !a.equals(b);
+            default -> false;
+        };
+    }
+    
+    private static boolean compareBools(boolean a, boolean b, String op) {
+        return switch (op) {
+            case "=" -> a == b;
+            case "!=" -> a != b;
+            default -> false;
+        };
+    }
+    
+    private static boolean compareTimes(LocalDateTime a, LocalDateTime b, String op) {
+        return switch (op) {
+            case ">" -> a.isAfter(b);
+            case "<" -> a.isBefore(b);
+            case "=" -> a.equals(b);
+            case ">=" -> !a.isBefore(b);
+            case "<=" -> !a.isAfter(b);
+            case "!=" -> !a.equals(b);
+            default -> false;
+        };
+    }
+    
+    private static void printResults(List<Map<String, Object>> results, DataType type) {
+        if (results.isEmpty()) {
+            System.out.println("No matching results found.");
+            return;
+        }
+    
+        List<String> fields = new ArrayList<>(type.fields.keySet());
+        Map<String, Integer> columnWidths = new HashMap<>();
+    
+        for (String field : fields) {
+            int maxWidth = field.length();
+            for (Map<String, Object> result : results) {
+                Object value = result.getOrDefault(field, "NULL");
+                maxWidth = Math.max(maxWidth, value.toString().length());
+            }
+            columnWidths.put(field, maxWidth + 2);
+        }
+    
+        StringBuilder border = new StringBuilder("+");
+        for (String field : fields) {
+            border.append("-".repeat(columnWidths.get(field))).append("+");
+        }
+        System.out.println(border);
+    
+        System.out.print("|");
+        for (String field : fields) {
+            System.out.printf(" %-" + (columnWidths.get(field) - 2) + "s |", field);
+        }
+        System.out.println();
+        System.out.println(border);
+    
+        for (Map<String, Object> result : results) {
+            System.out.print("|");
+            for (String field : fields) {
+                String value = result.getOrDefault(field, "NULL").toString();
+                System.out.printf(" %-" + (columnWidths.get(field) - 2) + "s |", value);
+            }
+            System.out.println();
+        }
+        System.out.println(border);
+    }
+    
+    
+    public static void updateData(String command) {
+        command = command.trim();
+        if (!command.toLowerCase().startsWith("update")) {
+            System.out.println("Error: Invalid command, it should start with 'update'.");
+            return;
+        }
+    
+        int braceIndex = command.indexOf("{");
+        if (braceIndex == -1 || !command.endsWith("}")) {
+            System.out.println("Error: Invalid update format! Ensure that the update command ends with a '}'.");
+            return;
+        }
+    
+        String typeNameWithCondition = command.substring(6, braceIndex).trim();
+        String updates = command.substring(braceIndex + 1, command.length() - 1).trim();
+        int conditionStartIndex = typeNameWithCondition.indexOf("(");
+        int conditionEndIndex = typeNameWithCondition.indexOf(")");
+    
+        if (conditionStartIndex == -1 || conditionEndIndex == -1) {
+            System.out.println("Error: Invalid condition format in '" + typeNameWithCondition + "'. Ensure correct syntax for conditions.");
+            return;
+        }
+    
+        String typeName = typeNameWithCondition.substring(0, conditionStartIndex).trim().toLowerCase();
+        String conditionPart = typeNameWithCondition.substring(conditionStartIndex + 1, conditionEndIndex).trim();
+    
+        if (!database.containsKey(typeName)) {
+            System.out.println("Error: Type '" + typeName + "' does not exist in the database.");
+            return;
+        }
+    
+        DataType type = database.get(typeName);
+        int updatedCount = 0;
+    
+        String[] andConditions = conditionPart.split("\\s*,\\s*");
+    
+        for (Map<String, Object> instance : type.instances) {
+            boolean matchAllAnd = true;
+    
+            for (String andCondition : andConditions) {
+                andCondition = andCondition.trim();
+    
+                if (!checkCondition(instance, andCondition, type)) {
+                    matchAllAnd = false;
+                    break;
+                }
+            }
+    
+            if (matchAllAnd) {
+                Map<String, Object> tempUpdates = new HashMap<>();
+    
+                for (String update : updates.split(",")) {
+                    String[] parts = update.trim().split(":", 2);
+                    if (parts.length < 2) continue;
+    
+                    String fieldName = parts[0].trim().replace("\"", "").toLowerCase();
+                    String fieldValue = parts[1].trim();
+    
+                    if (!type.fields.containsKey(fieldName)) {
+                        System.out.println("Error: Field '" + fieldName + "' does not exist in type '" + typeName + "'.");
+                        return;
+                    }
+    
+                    String fieldType = type.fields.get(fieldName);
+                    Object newValue;
+    
+                    try {
+                        switch (fieldType) {
+                            case "int":
+                                newValue = Integer.parseInt(fieldValue.replace("\"", ""));
+                                break;
+                            case "double":
+                                newValue = Double.parseDouble(fieldValue.replace("\"", ""));
+                                break;
+                            case "string":
+                                newValue = fieldValue.replace("\"", "");
+                                break;
+                            case "time":
+                                newValue = LocalDateTime.parse(fieldValue.replace("\"", ""), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+                                break;
+                            case "list":
+                                newValue = Arrays.asList(fieldValue.replace("[", "").replace("]", "").replace("\"", "").split(","));
+                                break;
+                            case "bool":
+                                newValue = Boolean.parseBoolean(fieldValue);
+                                break;
+                            default:
+                                System.out.println("Error: Unsupported field type '" + fieldType + "' for field '" + fieldName + "'.");
+                                return;
+                        }
+                    } catch (Exception e) {
+                        System.out.println("Error: Invalid value '" + fieldValue + "' for field '" + fieldName + "' of type '" + fieldType + "'.");
+                        return;
+                    }
+    
+                    tempUpdates.put(fieldName, newValue);
+                }
+                instance.putAll(tempUpdates);
+                updatedCount++;
+            }
+        }
+    
+        if (updatedCount > 0) {
+            System.out.println(updatedCount + " record(s) updated successfully!");
+        } else {
+            System.out.println("No matching records found to update based on the provided conditions.");
+        }
+    }
+    
+    public static boolean checkCondition(Map<String, Object> instance, String condition, DataType type) {
+        String[] conditions = condition.split("\\s*,\\s*");
+    
+        for (String cond : conditions) {
+            Pattern pattern = Pattern.compile("(\\S+)\\s*(<=|>=|<|>|=|!=|include)\\s*(.+)");
+            Matcher matcher = pattern.matcher(cond.trim());
+    
+            if (!matcher.find()) {
+                System.out.println("Error: Invalid condition format in '" + cond.trim() + "'. Ensure correct syntax for conditions.");
+                return false;
+            }
+    
+            String leftExpression = matcher.group(1).trim().toLowerCase();
+            String operator = matcher.group(2).trim();
+            String rightExpression = matcher.group(3).trim();
+    
+            if (!type.fields.containsKey(leftExpression)) {
+                System.out.println("Error: Field '" + leftExpression + "' does not exist in type '" + type.name + "'.");
+                return false;
+            }
+    
+            Object leftValue = instance.get(leftExpression);
+            if (leftValue == null) {
+                System.out.println("Error: Field '" + leftExpression + "' has a null value in this instance.");
+                return false;
+            }
+    
+            Object rightValue = rightExpression;
+            if (type.fields.containsKey(rightExpression.toLowerCase())) {
+                rightValue = instance.get(rightExpression.toLowerCase());
+                if (rightValue == null) {
+                    System.out.println("Error: Null value for right operand in condition.");
+                    return false;
+                }
+            }
+    
+            boolean conditionMatch = false;
+            if (operator.equals("include") && leftValue instanceof List) {
+                List<?> fieldList = (List<?>) leftValue;
+                String cleanedRight = rightValue.toString();
+                if (cleanedRight.startsWith("\"") && cleanedRight.endsWith("\"")) {
+                    cleanedRight = cleanedRight.substring(1, cleanedRight.length() - 1);
+                }
+                conditionMatch = fieldList.contains(cleanedRight);
+            } else if (leftValue instanceof LocalDateTime) {
+                try {
+                    LocalDateTime leftTime = (LocalDateTime) leftValue;
+                    LocalDateTime rightTime = rightValue instanceof LocalDateTime
+                            ? (LocalDateTime) rightValue
+                            : LocalDateTime.parse(rightValue.toString(), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    
+                    switch (operator) {
+                        case ">": conditionMatch = leftTime.isAfter(rightTime); break;
+                        case "<": conditionMatch = leftTime.isBefore(rightTime); break;
+                        case "=": conditionMatch = leftTime.equals(rightTime); break;
+                        case ">=": conditionMatch = leftTime.isAfter(rightTime) || leftTime.equals(rightTime); break;
+                        case "<=": conditionMatch = leftTime.isBefore(rightTime) || leftTime.equals(rightTime); break;
+                        case "!=": conditionMatch = !leftTime.equals(rightTime); break;
+                    }
+                } catch (Exception e) {
+                    System.out.println("Error: Invalid date format for field '" + leftExpression + "'.");
+                    return false;
+                }
+            } else if (leftValue instanceof Number) {
+                try {
+                    double leftNum = ((Number) leftValue).doubleValue();
+                    double rightNum = rightValue instanceof Number
+                            ? ((Number) rightValue).doubleValue()
+                            : Double.parseDouble(rightValue.toString());
+    
+                    switch (operator) {
+                        case "=": conditionMatch = leftNum == rightNum; break;
+                        case "!=": conditionMatch = leftNum != rightNum; break;
+                        case ">": conditionMatch = leftNum > rightNum; break;
+                        case "<": conditionMatch = leftNum < rightNum; break;
+                        case ">=": conditionMatch = leftNum >= rightNum; break;
+                        case "<=": conditionMatch = leftNum <= rightNum; break;
+                    }
+                } catch (Exception e) {
+                    System.out.println("Error: Invalid number format for field '" + leftExpression + "'.");
+                    return false;
+                }
+            } else if (leftValue instanceof String) {
+                String leftStr = (String) leftValue;
+                String rightStr = rightValue.toString();
+                switch (operator) {
+                    case "=": conditionMatch = leftStr.equals(rightStr); break;
+                    case "!=": conditionMatch = !leftStr.equals(rightStr); break;
+                }
+            } else if (leftValue instanceof Boolean) {
+                boolean leftBool = (Boolean) leftValue;
+                boolean rightBool = Boolean.parseBoolean(rightExpression);
+                switch (operator) {
+                    case "=": conditionMatch = leftBool == rightBool; break;
+                    case "!=": conditionMatch = leftBool != rightBool; break;
+                }
+            }
+    
+            if (!conditionMatch) {
+                System.out.println("Error: Condition '" + cond.trim() + "' did not match for field '" + leftExpression + "'.");
+                return false;
+            }
+        }
+    
+        return true;
+    }
+    
+    public static void deleteData(String command) {
+        command = command.trim();
+        int braceIndex = command.indexOf("(");
+        String typeName;
+        String conditionPart;
+    
+        if (braceIndex == -1) {
+            typeName = command.toLowerCase();
+            conditionPart = null;
+        } else {
+            typeName = command.substring(0, braceIndex).trim().toLowerCase();
+            conditionPart = command.substring(braceIndex + 1, command.length() - 1).trim();
+        }
+    
+        if (!database.containsKey(typeName)) {
+            System.out.println("Error: Type '" + typeName + "' does not exist! Please check the type name and ensure it is created.");
+            return;
+        }
+    
+        DataType type = database.get(typeName);
+        List<Map<String, Object>> toRemove = new ArrayList<>();
+    
+        if (conditionPart == null || conditionPart.isEmpty()) {
+            System.out.println("Warning: No conditions provided. All records of type '" + typeName + "' will be deleted!");
+            toRemove.addAll(type.instances);
+        } else {
+            String[] andConditions = conditionPart.split("\\s*,\\s*");
+    
+            for (Map<String, Object> instance : type.instances) {
+                boolean matchAll = true;
+    
+                for (String cond : andConditions) {
+                    boolean result = checkCondition(instance, cond, type);
+                    if (!result) {
+                        System.out.println("Condition not matched: '" + cond + "'. Record skipped.");
+                        matchAll = false;
+                        break;
+                    }
+                }
+    
+                if (matchAll) {
+                    toRemove.add(instance);
+                }
+            }
+        }
+    
+        if (toRemove.isEmpty()) {
+            System.out.println("No matching records found to delete. Check your conditions or ensure records exist in the database.");
+        } else {
+            type.instances.removeAll(toRemove);
+            System.out.println("Successfully deleted " + toRemove.size() + " record(s) from type '" + typeName + "'. Remaining records are intact.");
+        }
+    }
+}    
+    
